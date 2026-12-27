@@ -15,6 +15,12 @@ import BchNostr from 'bch-nostr'
 import * as nip19 from 'nostr-tools/nip19'
 import WebSocket from 'ws'
 
+// Default Nostr relay used when the user has not configured one.
+export const DEFAULT_RELAY_WS = 'wss://nostr-relay.psfoundation.info'
+
+// Local storage key used to persist the user-configured Nostr relay.
+export const RELAY_WS_LOCAL_STORAGE_KEY = 'psfMessageRelayWs'
+
 class NostrBrowser {
   constructor (localConfig = {}) {
     if (!localConfig.bchWallet) {
@@ -22,9 +28,10 @@ class NostrBrowser {
     }
 
     this.bchWallet = localConfig.bchWallet
+    this.relayWs = localConfig.relayWs || DEFAULT_RELAY_WS
 
     this.bchNostr = new BchNostr({
-      relayWs: 'wss://nostr-relay.psfoundation.info',
+      relayWs: this.relayWs,
       topic: 'bch-dex-test-topic-01'
     })
   }
@@ -43,7 +50,7 @@ class NostrBrowser {
       const { privKeyBuf } =
         this.bchNostr.keys.createNostrPubKeyFromWif({ wif })
 
-      const relayWs = 'wss://nostr-relay.psfoundation.info'
+      const relayWs = this.relayWs
 
       const eventTemplate = {
         kind: 1,
@@ -138,7 +145,8 @@ class NostrBrowser {
       // Retrieve the encrypted message from the Nostr relay.
       const readObj = {
         txid,
-        wallet: this.bchWallet
+        wallet: this.bchWallet,
+        relayWs: this.relayWs
       }
       const result = await this.bchNostr.read.getNostrMsgFromTxid(readObj)
       console.log('result: ', result)
