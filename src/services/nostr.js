@@ -9,11 +9,10 @@
 // import BchNostr from 'bch-nostr'
 // import * as nip19 from '@chris.troutner/nostr-tools/nip19'
 
-import { finalizeEvent } from 'nostr-tools/pure'
-import { Relay } from 'nostr-tools/relay'
+import { finalizeEvent, verifyEvent } from 'nostr-tools/pure'
+import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import BchNostr from 'bch-nostr'
 import * as nip19 from 'nostr-tools/nip19'
-import WebSocket from 'ws'
 
 // Default Nostr relay used when the user has not configured one.
 export const DEFAULT_RELAY_WS = 'wss://nostr-relay.cashstack.nl'
@@ -63,9 +62,18 @@ class NostrBrowser {
       // console.log('signedEvent: ', signedEvent)
       const eventId = signedEvent.id
 
-      // Connect to a relay.
-      const relay = await Relay.connect(relayWs, {
-        webSocket: WebSocket
+      // Connect to the relay using the browser's native WebSocket.
+      //
+      // NOTE: Relay.connect() from 'nostr-tools/relay' takes NO options -- the
+      // module-scoped default WebSocket implementation resolves to node-ws,
+      // which throws in browsers ("ws does not work in the browser"), so the
+      // socket never opens and nostr-tools' 4,400 ms connection timer rejects
+      // with "connection timed out". AbstractRelay.connect() forwards the
+      // websocketImplementation option, so use it with the native WebSocket
+      // (bound to window to avoid Illegal-invocation errors).
+      const relay = await AbstractRelay.connect(relayWs, {
+        verifyEvent,
+        websocketImplementation: window.WebSocket.bind(window)
       })
       // console.log(`connected to ${relay.url}`)
 
