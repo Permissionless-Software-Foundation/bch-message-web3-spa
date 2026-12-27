@@ -37,7 +37,7 @@ const MessageRead = ({ message, onClose, appData }) => {
       try {
         setDecryptedMsg(null)
         setIsLoading(true)
-        const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet })
+        const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet, relayWs: appData.relayWs })
         const msgRead = await nostrBrowser.msgRead(message.txid)
         console.log('msgRead', msgRead)
         setMsgRead(msgRead)
@@ -68,7 +68,7 @@ const MessageRead = ({ message, onClose, appData }) => {
     if (!isLoading && !decryptedMsg) {
       decryptMsg()
     }
-  }, [message.message, appData.wallet, decryptedMsg, isLoading, message, handleMsgData])
+  }, [message.message, appData.wallet, appData.relayWs, decryptedMsg, isLoading, message, handleMsgData])
 
   return (
 

@@ -22,7 +22,7 @@ const MessageRead = (props) => {
   // Get Wallet Messages
   const getMessages = useCallback(async () => {
     setIsLoading(true)
-    const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet })
+    const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet, relayWs: appData.relayWs })
     const messages = await nostrBrowser.checkMessages()
 
     // Create mock data instead of fetching from NostrBrowser
@@ -39,7 +39,7 @@ const MessageRead = (props) => {
     setMessages(messages)
     setIsLoading(false)
     setSuccess(true)
-  }, [appData.wallet])
+  }, [appData.wallet, appData.relayWs])
 
   // Load messages when component  mount
   useEffect(() => {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 // import { useQueryParam, StringParam } from 'use-query-params'
 import useLocalStorageState from 'use-local-storage-state'
 import AppUtil from '../util'
+import { RELAY_WS_LOCAL_STORAGE_KEY } from '../services/nostr'
 
 import { useLocation } from 'react-router-dom'
 
@@ -20,6 +21,15 @@ function useAppState () {
 
   // Initialize  data states
   const [serverUrl, setServerUrl] = useState(lsState.serverUrl) // Default server url
+
+  // User-configured Nostr relay. Undefined falls back to the service default.
+  const [relayWs, setRelayWs] = useState(() => {
+    try {
+      return window.localStorage.getItem(RELAY_WS_LOCAL_STORAGE_KEY) || undefined
+    } catch (err) {
+      return undefined
+    }
+  })
   const [menuState, setMenuState] = useState(0)
   const [wallet, setWallet] = useState(false)
   const [servers, setServers] = useState([])
@@ -97,6 +107,8 @@ function useAppState () {
   return {
     serverUrl,
     setServerUrl,
+    relayWs,
+    setRelayWs,
     menuState,
     setMenuState,
     wallet,
