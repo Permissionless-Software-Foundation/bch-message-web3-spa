@@ -16,7 +16,7 @@ import * as nip19 from 'nostr-tools/nip19'
 import WebSocket from 'ws'
 
 // Default Nostr relay used when the user has not configured one.
-export const DEFAULT_RELAY_WS = 'wss://nostr-relay.psfoundation.info'
+export const DEFAULT_RELAY_WS = 'wss://nostr-relay.cashstack.nl'
 
 // Local storage key used to persist the user-configured Nostr relay.
 export const RELAY_WS_LOCAL_STORAGE_KEY = 'psfMessageRelayWs'
