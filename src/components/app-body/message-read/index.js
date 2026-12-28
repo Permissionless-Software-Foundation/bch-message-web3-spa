@@ -4,10 +4,11 @@ import SearchBar from './search-bar'
 import MessageActions from './message-actions'
 import MessageList from './message-list'
 import Read from './read'
-import NostrBrowser from '../../../services/nostr'
+import { useNostr } from '../../../hooks/relay-context'
 
 const MessageRead = (props) => {
   const { appData } = props
+  const { nostrBrowser } = useNostr()
   const [activeTab, setActiveTab] = useState('inbox')
   const [selectedMessage, setSelectedMessage] = useState(null)
   const [messages, setMessages] = useState([])
@@ -22,7 +23,6 @@ const MessageRead = (props) => {
   // Get Wallet Messages
   const getMessages = useCallback(async () => {
     setIsLoading(true)
-    const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet, relayWs: appData.relayWs })
     const messages = await nostrBrowser.checkMessages()
 
     // Create mock data instead of fetching from NostrBrowser
@@ -39,7 +39,7 @@ const MessageRead = (props) => {
     setMessages(messages)
     setIsLoading(false)
     setSuccess(true)
-  }, [appData.wallet, appData.relayWs])
+  }, [nostrBrowser])
 
   // Load messages when component  mount
   useEffect(() => {

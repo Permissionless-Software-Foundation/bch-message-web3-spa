@@ -13,9 +13,10 @@ import { finalizeEvent, verifyEvent } from 'nostr-tools/pure'
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import BchNostr from 'bch-nostr'
 import * as nip19 from 'nostr-tools/nip19'
+import { DEFAULT_RELAY_WS } from './relay-connection'
 
 // Default Nostr relay used when the user has not configured one.
-export const DEFAULT_RELAY_WS = 'wss://nostr-relay.cashstack.nl'
+export { DEFAULT_RELAY_WS }
 
 // Local storage key used to persist the user-configured Nostr relay.
 export const RELAY_WS_LOCAL_STORAGE_KEY = 'psfMessageRelayWs'
@@ -28,6 +29,11 @@ class NostrBrowser {
 
     this.bchWallet = localConfig.bchWallet
     this.relayWs = localConfig.relayWs || DEFAULT_RELAY_WS
+
+    // Optional app-owned relay connection. When provided, messages are
+    // published over the shared socket instead of opening a new connection
+    // (and closing it) for every message.
+    this.relayConnection = localConfig.relayConnection || null
 
     this.bchNostr = new BchNostr({
       relayWs: this.relayWs,
@@ -62,26 +68,33 @@ class NostrBrowser {
       // console.log('signedEvent: ', signedEvent)
       const eventId = signedEvent.id
 
-      // Connect to the relay using the browser's native WebSocket.
-      //
-      // NOTE: Relay.connect() from 'nostr-tools/relay' takes NO options -- the
-      // module-scoped default WebSocket implementation resolves to node-ws,
-      // which throws in browsers ("ws does not work in the browser"), so the
-      // socket never opens and nostr-tools' 4,400 ms connection timer rejects
-      // with "connection timed out". AbstractRelay.connect() forwards the
-      // websocketImplementation option, so use it with the native WebSocket
-      // (bound to window to avoid Illegal-invocation errors).
-      const relay = await AbstractRelay.connect(relayWs, {
-        verifyEvent,
-        websocketImplementation: window.WebSocket.bind(window)
-      })
-      // console.log(`connected to ${relay.url}`)
+      if (this.relayConnection) {
+        // Publish over the app-owned shared relay connection.
+        await this.relayConnection.publish(signedEvent)
+      } else {
+        // Backward-compatible path: connect and close per message.
+        //
+        // Connect to the relay using the browser's native WebSocket.
+        //
+        // NOTE: Relay.connect() from 'nostr-tools/relay' takes NO options -- the
+        // module-scoped default WebSocket implementation resolves to node-ws,
+        // which throws in browsers ("ws does not work in the browser"), so the
+        // socket never opens and nostr-tools' 4,400 ms connection timer rejects
+        // with "connection timed out". AbstractRelay.connect() forwards the
+        // websocketImplementation option, so use it with the native WebSocket
+        // (bound to window to avoid Illegal-invocation errors).
+        const relay = await AbstractRelay.connect(relayWs, {
+          verifyEvent,
+          websocketImplementation: window.WebSocket.bind(window)
+        })
+        // console.log(`connected to ${relay.url}`)
 
-      // Publish the message to the relay.
-      await relay.publish(signedEvent)
+        // Publish the message to the relay.
+        await relay.publish(signedEvent)
 
-      // Close the connection to the relay.
-      relay.close()
+        // Close the connection to the relay.
+        relay.close()
+      }
 
       // const eventId = await this.bchNostr.post.uploadToNostr(inObj)
 
