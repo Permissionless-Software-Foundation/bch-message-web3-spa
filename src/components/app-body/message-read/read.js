@@ -3,11 +3,12 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faXmark } from '@fortawesome/free-solid-svg-icons'
 import { OverlayTrigger, Tooltip } from 'react-bootstrap'
 import './styles.css'
-import NostrBrowser from '../../../services/nostr'
+import { useNostr } from '../../../hooks/relay-context'
 import EncryptLib from 'bch-encrypt-lib'
 import { Buffer } from 'buffer'
 
 const MessageRead = ({ message, onClose, appData }) => {
+  const { nostrBrowser } = useNostr()
   const [msgRead, setMsgRead] = useState(null)
   const [isLoading, setIsLoading] = useState(false)
   const [decryptedMsg, setDecryptedMsg] = useState(null)
@@ -37,7 +38,6 @@ const MessageRead = ({ message, onClose, appData }) => {
       try {
         setDecryptedMsg(null)
         setIsLoading(true)
-        const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet, relayWs: appData.relayWs })
         const msgRead = await nostrBrowser.msgRead(message.txid)
         console.log('msgRead', msgRead)
         setMsgRead(msgRead)
@@ -68,7 +68,7 @@ const MessageRead = ({ message, onClose, appData }) => {
     if (!isLoading && !decryptedMsg) {
       decryptMsg()
     }
-  }, [message.message, appData.wallet, appData.relayWs, decryptedMsg, isLoading, message, handleMsgData])
+  }, [message.message, appData.wallet, nostrBrowser, decryptedMsg, isLoading, message, handleMsgData])
 
   return (
 

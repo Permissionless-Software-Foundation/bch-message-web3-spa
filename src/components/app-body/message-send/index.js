@@ -6,11 +6,12 @@
 import React, { useState } from 'react'
 import { Container, Form, Button, Modal } from 'react-bootstrap'
 import EncryptLib from 'bch-encrypt-lib'
-import NostrBrowser from '../../../services/nostr'
+import { useNostr } from '../../../hooks/relay-context'
 import { Buffer } from 'buffer'
 
 function MessageSend (props) {
   const { appData } = props
+  const { nostrBrowser } = useNostr()
   const [isLoading, setIsLoading] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [progressStep, setProgressStep] = useState('')
@@ -43,7 +44,6 @@ function MessageSend (props) {
 
       // upload the message to nostr
       setProgressStep('Uploading to Nostr...')
-      const nostrBrowser = new NostrBrowser({ bchWallet: appData.wallet, relayWs: appData.relayWs })
       const { eventId } = await nostrBrowser.buildMessage({ encryptedStr })
       // send the message signal
       setProgressStep('Sending message signal...')
