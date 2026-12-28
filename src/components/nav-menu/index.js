@@ -9,6 +9,8 @@
 import React, { useState } from 'react'
 import { Nav, Navbar, Image } from 'react-bootstrap' // Used for Navbar Style and Layouts .
 import { NavLink } from 'react-router-dom' // Used to navigate between routes
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faComments } from '@fortawesome/free-solid-svg-icons'
 
 // Assets
 import Logo from './psf-logo.png'
@@ -68,6 +70,14 @@ function NavMenu (props) {
               onClick={handleClickEvent}
             >
               Read Messages
+            </NavLink>
+
+            <NavLink
+              className={currentPath === '/chat' ? 'nav-link-active' : 'nav-link-inactive'}
+              to='/chat'
+              onClick={handleClickEvent}
+            >
+              <FontAwesomeIcon icon={faComments} className='me-1' /> Chat
             </NavLink>
 
             <NavLink
