@@ -4,13 +4,29 @@
   Chat messages are Nostr kind-1 events:
     - content: ECIES-encrypted JSON `{ message, senderAddr, ts }` (same
       bch-encrypt-lib path as the email screen)
-    - tags: [['p', recipientCashAddress], ['t', 'psf-msg-chat']]
+    - tags: ONE composite t tag: [['t', 'psf-msg-chat:<recipientCashAddress>']]
 
   There is NO BCH signal transaction in this flow: the relay is the only
-  transport. The recipient discovers messages by subscribing to
-  `#p: [their own cash address]` and `#t: ['psf-msg-chat']` (the 'p' tag value
-  is the recipient's cash address string, which the recipient can compute
-  without any pubkey-mapping service).
+  transport. The recipient discovers messages by subscribing to a SINGLE
+  tag-letter filter with an exact-match composite value:
+
+    { kinds: [1], '#t': ['psf-msg-chat:<myCashAddress>'] }
+
+  Why one composite tag value instead of the previous `#p` + `#t` pair?
+  Live wire forensics against wss://nostr-relay.cashstack.nl showed that any
+  single tag-letter filter (#t alone, #p alone, #d alone, #x alone) returns
+  matching events, but any REQ combining TWO different tag letters (#t + #p,
+  #t + #d, #t + #x) returns ZERO events even when matching events exist. The
+  old `{ '#p': [...], '#t': ['psf-msg-chat'] }` discovery filter could
+  therefore never match on the live relay. Folding chat-tag + recipient into a
+  single exact-match `#t` value is portable across relays (plain NIP-01 tag
+  filtering, no relay-specific multi-tag AND semantics needed) and lets the
+  recipient compute the value from their own address with no pubkey-mapping
+  service; sender identity still rides inside the encrypted payload.
+
+  Note: relay discovery also required the array-wrap fix in relay-connection.js
+  (nostr-tools <= 2.10.4 REQ serializer strips the first char of the filters,
+  which corrupted bare-object filters into invalid JSON).
 */
 
 // Global npm libraries
@@ -18,8 +34,18 @@ import { finalizeEvent } from 'nostr-tools/pure'
 import EncryptLib from 'bch-encrypt-lib'
 import { Buffer } from 'buffer'
 
-// Tag that separates chat events from email-inbox events.
+// Base tag that separates chat events from email-inbox events.
 export const CHAT_TAG = 'psf-msg-chat'
+
+// Composite topic tag value for a recipient cash address.
+export const chatTopicTag = (addr) => CHAT_TAG + ':' + addr
+
+// Inverse of chatTopicTag(): extract the peer address, or null if not a chat tag.
+export const peerFromTopicTag = (value) => (
+  typeof value === 'string' && value.startsWith(CHAT_TAG + ':')
+    ? value.slice(CHAT_TAG.length + 1)
+    : null
+)
 
 // Number of days of history pulled on mount.
 export const CHAT_HISTORY_DAYS = 7
@@ -128,8 +154,7 @@ export class ChatService {
       kind: 1,
       created_at: createdAt || Math.floor(Date.now() / 1000),
       tags: [
-        ['p', recipientAddr],
-        ['t', CHAT_TAG]
+        ['t', chatTopicTag(recipientAddr)]
       ],
       content: encryptedStr
     }
@@ -235,11 +260,12 @@ export class ChatService {
     let direction = 'in'
 
     // An event whose senderAddr is my own address is my own outgoing message
-    // (e.g. echoed back by the relay, or a self-chat). Peer is the p tag.
+    // (e.g. echoed back by the relay, or a self-chat). Peer is derived from
+    // the composite t tag ('psf-msg-chat:<recipientAddr>').
     if (myAddr && senderAddr === myAddr) {
       direction = 'out'
-      const pTag = (ev.tags || []).find(tag => tag[0] === 'p')
-      peerAddr = (pTag && pTag[1]) || myAddr
+      const topicTag = (ev.tags || []).find(tag => tag[0] === 't' && peerFromTopicTag(tag[1]) !== null)
+      peerAddr = (topicTag && peerFromTopicTag(topicTag[1])) || myAddr
     }
 
     return {
@@ -253,12 +279,12 @@ export class ChatService {
   }
 
   // Build a relay filter for chat events addressed to this wallet.
-  // Per NIP-01, single-letter tag filters use a '#' prefix: '#p' and '#t'.
+  // Single tag-letter filter with an exact-match composite value: the live
+  // relay returns nothing for REQs combining two different tag letters.
   buildFilter ({ sinceMs } = {}) {
     const filter = {
       kinds: [1],
-      '#p': [this.getMyAddress()],
-      '#t': [CHAT_TAG]
+      '#t': [chatTopicTag(this.getMyAddress())]
     }
     if (sinceMs !== undefined) {
       filter.since = Math.floor(sinceMs / 1000)
