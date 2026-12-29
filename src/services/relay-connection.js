@@ -249,7 +249,14 @@ export class RelayConnection {
     if (entry.receivedEvent) params.receivedEvent = entry.receivedEvent
     if (entry.eoseTimeout) params.eoseTimeout = entry.eoseTimeout
 
-    const sub = relay.subscribe(entry.filters, params)
+    // nostr-tools <= 2.10.4 Subscription.fire() does
+    // JSON.stringify(this.filters).substring(1) — it strips the first char
+    // expecting an ARRAY of filters (so multiple filters splice into the REQ
+    // message). A bare filter object would get its '{' stripped, producing
+    // invalid JSON that relays reject with a NOTICE and then EOSE — the
+    // subscription silently returns nothing. Always pass an array of filters.
+    const filters = Array.isArray(entry.filters) ? entry.filters : [entry.filters]
+    const sub = relay.subscribe(filters, params)
     entry.sub = sub
     entry.relay = relay
 
