@@ -16,7 +16,11 @@
 // Global npm libraries
 import { finalizeEvent } from 'nostr-tools/pure'
 import EncryptLib from 'bch-encrypt-lib'
+import BchMessage from 'bch-message-lib'
 import { Buffer } from 'buffer'
+
+const { PqCrypto } = BchMessage
+const MLKEM_EK_BYTES = PqCrypto.MLKEM_EK_BYTES
 
 // Tag that separates chat events from email-inbox events.
 export const CHAT_TAG = 'psf-msg-chat'
@@ -26,6 +30,18 @@ export const CHAT_HISTORY_DAYS = 7
 
 // Placeholder peer for events that could not be decrypted.
 export const UNKNOWN_PEER = 'unknown'
+
+// Decode and validate a base64-encoded ML-KEM-768 encapsulation key. Returns
+// a Uint8Array or null if the value is missing, malformed or the wrong size.
+const decodeEkBase64 = (ekBase64) => {
+  if (typeof ekBase64 !== 'string' || ekBase64.length === 0) return null
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(ekBase64)) return null
+
+  const buf = Buffer.from(ekBase64, 'base64')
+  if (buf.length !== MLKEM_EK_BYTES) return null
+
+  return new Uint8Array(buf)
+}
 
 // Compute the `since` timestamp (ms) for the history backfill.
 export const historySinceMs = (days = CHAT_HISTORY_DAYS) => (
@@ -66,6 +82,14 @@ export class ChatService {
     // Cache of validated peer cash address -> public key (avoids an on-chain
     // lookup on every message). Cleared whenever the service is recreated.
     this.pubKeyCache = new Map()
+
+    // Hybrid PQ key state. The peer ek cache maps peer cash address -> base64
+    // ML-KEM-768 encapsulation key, learned from senderPqEk in decrypted
+    // payloads. The keypair is the wallet's deterministic PQ identity, lazily
+    // derived and cached per service instance.
+    this.peerPqEkCache = new Map()
+    this.pqKeypair = null
+    this.myPqEkBase64 = null
   }
 
   _getEncryptLib () {
@@ -73,6 +97,57 @@ export class ChatService {
       this.encryptLib = new EncryptLib({ bchjs: this.wallet.bchjs })
     }
     return this.encryptLib
+  }
+
+  // Lazily derive and cache the wallet's ML-KEM-768 keypair { ek, dk }.
+  async _getPqKeypair () {
+    if (!this.pqKeypair) {
+      this.pqKeypair = PqCrypto.getPqKeypair(this.wallet).catch((err) => {
+        this.pqKeypair = null
+        throw err
+      })
+    }
+    return this.pqKeypair
+  }
+
+  // The wallet's own ek as base64, for embedding in outgoing payloads.
+  async _getMyPqEkBase64 () {
+    if (!this.myPqEkBase64) {
+      const ek = await PqCrypto.getPqEk(this.wallet)
+      this.myPqEkBase64 = Buffer.from(ek).toString('base64')
+    }
+    return this.myPqEkBase64
+  }
+
+  // Adopt a peer's ek from a decrypted payload, keyed by senderAddr. Invalid
+  // or short values are silently skipped (never fail a read over a bad key).
+  _adoptSenderPqEk (payload) {
+    if (!payload || typeof payload !== 'object') return
+    const senderAddr = payload.senderAddr
+    if (typeof senderAddr !== 'string' || senderAddr === '') return
+
+    const ek = decodeEkBase64(payload.senderPqEk)
+    if (!ek) return
+
+    this.peerPqEkCache.set(senderAddr, Buffer.from(ek).toString('base64'))
+  }
+
+  // Resolve the recipient's ML-KEM-768 ek (Uint8Array), or null for the
+  // graceful v1 ECIES fallback. Self-sends use the wallet's own ek so
+  // send-to-self is hybrid immediately.
+  async _getRecipientPqEk (recipientAddr) {
+    const cashAddr = (recipientAddr || '').trim()
+    if (!cashAddr) return null
+
+    const cached = decodeEkBase64(this.peerPqEkCache.get(cashAddr))
+    if (cached) return cached
+
+    if (cashAddr === this.getMyAddress()) {
+      const myEk = decodeEkBase64(await this._getMyPqEkBase64())
+      if (myEk) return myEk
+    }
+
+    return null
   }
 
   getMyAddress () {
@@ -102,20 +177,44 @@ export class ChatService {
     return { cashAddr, pubKey }
   }
 
-  // Encrypt a chat payload `{ message, senderAddr, ts }` to a recipient's BCH
-  // pubkey. Mirrors the email screen's encryptMessage() path exactly.
+  // Encrypt a chat payload `{ message, senderAddr, ts, senderPqEk }` to a
+  // recipient's BCH pubkey. Hybrid PQ (v2) is used when the peer's ek is known;
+  // otherwise the legacy v1 ECIES path is used byte-identically.
   async encryptChatPayload ({ message, recipientAddr, senderAddr, ts }) {
     const { pubKey } = await this.validateRecipient(recipientAddr)
+
+    // Embed our own ek in EVERY payload (v1 ECIES included). This solves the
+    // PQ key bootstrap with zero out-of-band exchange: the payload is already
+    // E2E-encrypted, so the peer learns our ek on first read and can reply
+    // hybrid; we learn theirs from their reply and upgrade the next send.
+    let senderPqEk
+    try {
+      senderPqEk = await this._getMyPqEkBase64()
+    } catch (err) {
+      senderPqEk = undefined
+    }
 
     const payload = {
       message,
       senderAddr: senderAddr || this.getMyAddress(),
-      ts: ts !== undefined ? ts : Date.now()
+      ts: ts !== undefined ? ts : Date.now(),
+      senderPqEk
     }
 
-    const hex = Buffer.from(JSON.stringify(payload)).toString('hex')
+    const payloadBuf = Buffer.from(JSON.stringify(payload), 'utf8')
 
-    return this._getEncryptLib().encryption.encryptFile(pubKey, hex)
+    const recipientPqEk = await this._getRecipientPqEk(recipientAddr)
+    if (recipientPqEk) {
+      // v2 hybrid: pass raw UTF-8 JSON bytes. decryptAny() returns their hex.
+      return PqCrypto.encryptHybrid({
+        recipientEcPubKey: pubKey,
+        recipientPqEk,
+        plaintext: payloadBuf
+      })
+    }
+
+    // v1 ECIES: encrypt the hex-encoded payload, byte-identical to before.
+    return this._getEncryptLib().encryption.encryptFile(pubKey, payloadBuf.toString('hex'))
   }
 
   // Build and sign a chat event with the wallet's WIF (same key derivation as
@@ -188,13 +287,31 @@ export class ChatService {
     return this.seenEventIds.has(eventId)
   }
 
-  // Decrypt an event's content using the wallet WIF. Mirrors the email read
-  // screen's decryptFile() path.
+  // Decrypt an event's content using the wallet WIF. Handles both hybrid v2
+  // and legacy v1 payloads (via PqCrypto.decryptAny), then adopts the sender's
+  // embedded ek for future hybrid replies.
   async decryptEvent (ev) {
     const wif = this.wallet.walletInfo.privateKey
-    const messageHex = await this._getEncryptLib().encryption.decryptFile(wif, ev.content)
+
+    let recipientPqDk
+    if (PqCrypto.isHybridPayload(ev.content)) {
+      const keypair = await this._getPqKeypair()
+      recipientPqDk = keypair.dk
+    }
+
+    const messageHex = await PqCrypto.decryptAny({
+      payloadHex: ev.content,
+      privKey: wif,
+      recipientPqDk,
+      encryptLib: this._getEncryptLib()
+    })
+
     const jsonStr = Buffer.from(messageHex, 'hex').toString('utf8')
-    return JSON.parse(jsonStr)
+    const payload = JSON.parse(jsonStr)
+
+    this._adoptSenderPqEk(payload)
+
+    return payload
   }
 
   // Convert a raw Nostr event into a UI message record. Decryption failures
