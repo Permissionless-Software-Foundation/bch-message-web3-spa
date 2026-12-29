@@ -9,7 +9,7 @@
     "@fortawesome/react-fontawesome": "0.2.2",
     "axios": "0.27.2",
     "bch-encrypt-lib": "2.1.1",
-    "bch-message-lib": "2.2.1",
+    "bch-message-lib": "^2.7.0",
     "bch-nostr": "1.3.4",
     "bch-token-sweep": "2.2.1",
     "bootstrap": "5.2.0",
