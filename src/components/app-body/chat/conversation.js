@@ -118,7 +118,8 @@ function Conversation ({ peerAddr, messages, onBack, onSend, onRetry }) {
           )}
 
       <div className='chat-e2ee-note text-muted'>
-        End-to-end encrypted with your wallet keys (same ECIES scheme as email).
+        End-to-end encrypted with your wallet keys — hybrid post-quantum
+        (ML-KEM-768 + secp256k1) when available, classic ECIES otherwise.
         Messages are sent over Nostr — no BCH transaction.
       </div>
     </div>
